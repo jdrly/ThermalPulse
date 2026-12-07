@@ -1,6 +1,7 @@
 #!/bin/zsh
-# Build ThermalPulse.app into build/, signed with a Developer ID under the
-# hardened runtime, notarized and stapled, then install it to /Applications.
+# Build ThermalPulse.app (with embedded ThermalPulseHelper LaunchDaemon) into build/,
+# signed with a Developer ID under the hardened runtime, notarized and stapled,
+# then install it to /Applications.
 set -eu
 root=${0:A:h:h}
 cd $root
@@ -18,17 +19,25 @@ bin=$(swift build -c release --arch arm64 --show-bin-path)
 
 app=build/ThermalPulse.app
 rm -rf $app
-mkdir -p $app/Contents/MacOS $app/Contents/Resources
+mkdir -p $app/Contents/MacOS $app/Contents/Resources $app/Contents/Library/LaunchDaemons
 cp $bin/ThermalPulse $app/Contents/MacOS/
+cp $bin/ThermalPulseHelper $app/Contents/MacOS/
 cp Resources/Info.plist $app/Contents/
+cp Resources/LaunchDaemons/cz.jandrly.ThermalPulse.helper.plist $app/Contents/Library/LaunchDaemons/
 
 icon=$(mktemp -d)
-xcrun actool Resources/AppIcon.icon --compile $icon --platform macosx   --minimum-deployment-target 27.0 --app-icon AppIcon   --output-partial-info-plist $icon/partial.plist >/dev/null
+xcrun actool Resources/AppIcon.icon --compile $icon --platform macosx \
+  --minimum-deployment-target 27.0 --app-icon AppIcon \
+  --output-partial-info-plist $icon/partial.plist >/dev/null
 cp $icon/Assets.car $icon/AppIcon.icns $app/Contents/Resources/
 rm -rf $icon
 
+codesign --force --timestamp --options runtime \
+  --identifier cz.jandrly.ThermalPulse.helper \
+  --sign $identity $app/Contents/MacOS/ThermalPulseHelper
 codesign --force --timestamp --options runtime --sign $identity $app
-codesign --verify --strict --verbose=1 $app
+codesign --verify --deep --strict --verbose=2 $app
+codesign --verify --strict --verbose=2 $app/Contents/MacOS/ThermalPulseHelper
 
 if [[ ${NOTARIZE:-1} == 1 ]]; then
   zip=build/ThermalPulse.zip

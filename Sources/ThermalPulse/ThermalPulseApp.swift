@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -57,6 +58,10 @@ private struct Panel: View {
             Header(monitor: monitor)
             Gauges(reading: monitor.reading)
             HistoryChart(history: monitor.history)
+            if monitor.reading == nil || !(monitor.reading?.fans.isEmpty ?? true) {
+                Divider()
+                FanControlSection(monitor: monitor)
+            }
             Divider()
             SensorsGrid(reading: monitor.reading)
             Divider()
@@ -179,29 +184,40 @@ private struct TempRing: View {
     }
 }
 
-// MARK: - Chart
+// MARK: - 1h History
 
 private struct HistoryChart: View {
     let history: [TempSample]
 
     private struct Point: Identifiable {
-        var date: Date, temp: Double, series: String
-        var id: String { "\(series)\(date.timeIntervalSince1970)" }
+        let date: Date
+        let temp: Double
+        let series: String
+        var id: String { "\(series)-\(date.timeIntervalSinceReferenceDate)" }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Temperature History").font(.subheadline.weight(.semibold))
-            if history.count < 2 {
+            HStack {
+                Text("History (1h)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if let last = history.last {
+                    Text(String(format: "CPU %.0f° · GPU %.0f°", last.cpu, last.gpu))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            let points = chartPoints
+            if points.count < 4 {
                 Text("Collecting samples…")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 96)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, minHeight: 84, alignment: .center)
             } else {
-                let points = chartPoints
                 Chart {
                     RuleMark(y: .value("Warm", 90))
-                        .foregroundStyle(.orange.opacity(0.35))
+                        .foregroundStyle(.orange.opacity(0.4))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     RuleMark(y: .value("Hot", 100))
                         .foregroundStyle(.red.opacity(0.4))
@@ -241,6 +257,123 @@ private struct HistoryChart: View {
              Point(date: $0.date, temp: $0.gpu, series: "GPU")]
         }
     }
+}
+
+// MARK: - Fan Control
+
+private struct FanControlSection: View {
+    let monitor: Monitor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Fan Control", systemImage: monitor.fanMode == .manual ? "fan.fill" : "fan")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if monitor.helperStatus == .enabled {
+                    Picker("Fan Mode", selection: Binding(
+                        get: { monitor.fanMode },
+                        set: { monitor.setFanMode($0) }
+                    )) {
+                        ForEach(FanControlMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 136)
+                }
+            }
+
+            switch monitor.helperStatus {
+            case .enabled:
+                if monitor.fanMode == .manual {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Target Speed")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(targetSpeedText)
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                        }
+                        Slider(value: Binding(
+                            get: { monitor.manualPercent },
+                            set: { monitor.setManualPercent($0) }
+                        ), in: 0...100, step: 1)
+                        .controlSize(.small)
+                    }
+                }
+            case .requiresApproval:
+                HStack(spacing: 8) {
+                    Text("Approve helper in Login Items to enable fan control.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Login Items") {
+                        monitor.openLoginItemsSettings()
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                }
+            default:
+                HStack(spacing: 8) {
+                    Text("Enable root helper to unlock manual fan control.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Enable") {
+                        monitor.registerHelper()
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                }
+            }
+
+            if let note = monitor.thermalFailsafeNote {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption2)
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let error = monitor.fanControlError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var targetSpeedText: String {
+        let pct = Int(monitor.manualPercent.rounded())
+        guard pct > 0 else { return "0% · Off" }
+        if let fan = monitor.reading?.fans.first, fan.maxRPM > fan.minRPM {
+            let rpm = fan.minRPM + (Double(pct) / 100.0) * (fan.maxRPM - fan.minRPM)
+            let formattedRPM = Self.rpmFormatter.string(from: NSNumber(value: Int(rpm.rounded()))) ?? "\(Int(rpm.rounded()))"
+            return "\(pct)% · \(formattedRPM) RPM"
+        }
+        return "\(pct)%"
+    }
+
+    private static let rpmFormatter: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.groupingSeparator = ","
+        f.maximumFractionDigits = 0
+        return f
+    }()
 }
 
 // MARK: - Sensors & Fans
@@ -308,6 +441,7 @@ private struct Footer: View {
             .controlSize(.small)
             Spacer()
             Button {
+                monitor.cleanupBeforeTermination()
                 NSApp.terminate(nil)
             } label: {
                 Image(systemName: "power")

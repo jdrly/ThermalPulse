@@ -5,6 +5,14 @@ let package = Package(
     name: "ThermalPulse",
     platforms: [.macOS("27.0")],
     targets: [
-        .executableTarget(name: "ThermalPulse"),
+        .target(name: "ThermalPulseShared"),
+        .executableTarget(
+            name: "ThermalPulse",
+            dependencies: ["ThermalPulseShared"]
+        ),
+        .executableTarget(
+            name: "ThermalPulseHelper",
+            dependencies: ["ThermalPulseShared"]
+        ),
     ]
 )
