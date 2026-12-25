@@ -139,7 +139,7 @@ final class FanControlClient: @unchecked Sendable {
             "identifier \"\(ThermalPulseHelperConstants.helperBundleIdentifier)\" " +
             "and anchor apple generic " +
             "and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ " +
-            "and certificate leaf[field.1.2.840.100.6.1.13] /* exists */ " +
+            "and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ " +
             "and certificate leaf[subject.OU] = \"\(teamID)\""
         var req: SecRequirement?
         guard SecRequirementCreateWithString(candidate as CFString, [], &req) == errSecSuccess else {
